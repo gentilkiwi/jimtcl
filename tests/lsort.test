@@ -155,6 +155,13 @@ test lsort-3.11 {SortCompare procedure, -integer option} -constraints jim -body 
 } -result {8 21 023 30 0x20 35 100}
 
 
+test lsort-3.14 {lsort -command preserves the return code after a nested sort} {
+    proc cmp {a b} {
+        set rc [catch {lsort -integer {bad 1}}]
+        return -code 20 $rc
+    }
+    list [catch {lsort -command cmp {a b}} msg] $msg
+} {20 1}
 test lsort-3.15 {SortCompare procedure, -command option} {
     proc cmp {a b} {
 	error "comparison error"
