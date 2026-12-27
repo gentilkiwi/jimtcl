@@ -7044,10 +7044,18 @@ struct lsort_info {
     Jim_Obj **indexv;
     int indexc;
     int unique;
+    int returnCode;
     int (*subfn)(Jim_Obj **, Jim_Obj **);
 };
 
 static struct lsort_info *sort_info;
+
+/* Keep the Tcl return code in the caller's sort context across longjmp(). */
+static void ListSortAbort(int returnCode)
+{
+    sort_info->returnCode = returnCode;
+    longjmp(sort_info->jmpbuf, 1);
+}
 
 /* Compare the lsort -index values extracted from two elements. */
 static int ListSortIndexHelper(Jim_Obj **lhsObj, Jim_Obj **rhsObj)
@@ -7056,7 +7064,7 @@ static int ListSortIndexHelper(Jim_Obj **lhsObj, Jim_Obj **rhsObj)
 
     if (Jim_ListIndices(sort_info->interp, *lhsObj, sort_info->indexv, sort_info->indexc, &lObj, JIM_ERRMSG) != JIM_OK ||
         Jim_ListIndices(sort_info->interp, *rhsObj, sort_info->indexv, sort_info->indexc, &rObj, JIM_ERRMSG) != JIM_OK) {
-        longjmp(sort_info->jmpbuf, JIM_ERR);
+        ListSortAbort(JIM_ERR);
     }
     return sort_info->subfn(&lObj, &rObj);
 }
@@ -7120,7 +7128,7 @@ static int ListSortInteger(Jim_Obj **lhsObj, Jim_Obj **rhsObj)
 
     if (Jim_GetWide(sort_info->interp, *lhsObj, &lhs) != JIM_OK ||
         Jim_GetWide(sort_info->interp, *rhsObj, &rhs) != JIM_OK) {
-        longjmp(sort_info->jmpbuf, JIM_ERR);
+        ListSortAbort(JIM_ERR);
     }
 
     return JimSign(lhs - rhs) * sort_info->order;
@@ -7133,7 +7141,7 @@ static int ListSortReal(Jim_Obj **lhsObj, Jim_Obj **rhsObj)
 
     if (Jim_GetDouble(sort_info->interp, *lhsObj, &lhs) != JIM_OK ||
         Jim_GetDouble(sort_info->interp, *rhsObj, &rhs) != JIM_OK) {
-        longjmp(sort_info->jmpbuf, JIM_ERR);
+        ListSortAbort(JIM_ERR);
     }
     if (lhs == rhs) {
         return 0;
@@ -7159,8 +7167,12 @@ static int ListSortCommand(Jim_Obj **lhsObj, Jim_Obj **rhsObj)
 
     rc = Jim_EvalObj(sort_info->interp, compare_script);
 
-    if (rc != JIM_OK || Jim_GetWide(sort_info->interp, Jim_GetResult(sort_info->interp), &ret) != JIM_OK) {
-        longjmp(sort_info->jmpbuf, rc);
+    if (rc == JIM_OK) {
+        rc = Jim_GetWide(sort_info->interp, Jim_GetResult(sort_info->interp), &ret);
+    }
+
+    if (rc != JIM_OK) {
+        ListSortAbort(rc);
     }
 
     return JimSign(ret) * sort_info->order;
@@ -7202,7 +7214,6 @@ static int ListSortElements(Jim_Interp *interp, Jim_Obj *listObjPtr, struct lsor
     int (*fn) (Jim_Obj **, Jim_Obj **);
     Jim_Obj **vector;
     int len;
-    int rc;
 
     JimPanic((Jim_IsShared(listObjPtr), "ListSortElements called with shared object"));
     SetListFromAny(interp, listObjPtr);
@@ -7244,7 +7255,8 @@ static int ListSortElements(Jim_Interp *interp, Jim_Obj *listObjPtr, struct lsor
         fn = ListSortIndexHelper;
     }
 
-    if ((rc = setjmp(info->jmpbuf)) == 0) {
+    info->returnCode = JIM_OK;
+    if (setjmp(info->jmpbuf) == 0) {
         qsort(vector, len, sizeof(Jim_Obj *), (qsort_comparator *) fn);
 
         if (info->unique && len > 1) {
@@ -7255,7 +7267,7 @@ static int ListSortElements(Jim_Interp *interp, Jim_Obj *listObjPtr, struct lsor
     }
     sort_info = prev_info;
 
-    return rc;
+    return info->returnCode;
 }
 
 /* Ensure there is room for at least 'idx' values in the list */
